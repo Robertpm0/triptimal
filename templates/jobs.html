@@ -1,0 +1,294 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>My Searches | Triptimal</title>
+
+    <!-- Automatically refresh job statuses every 5 seconds -->
+    <meta http-equiv="refresh" content="5">
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 35px 20px;
+            font-family: Arial, sans-serif;
+            background: #f5f7fa;
+            color: #222;
+        }
+
+        .container {
+            max-width: 850px;
+            margin: 0 auto;
+        }
+
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 25px;
+            gap: 15px;
+        }
+
+        .header h1 {
+            margin: 0;
+            font-size: 28px;
+        }
+
+        .subtitle {
+            color: #777;
+            margin-top: 8px;
+            font-size: 14px;
+        }
+
+        .job-card {
+            background: white;
+            border-radius: 12px;
+            padding: 22px;
+            margin-bottom: 14px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 20px;
+        }
+
+        .job-info {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .job-title {
+            font-size: 17px;
+            font-weight: 600;
+            margin-bottom: 9px;
+            overflow-wrap: anywhere;
+        }
+
+        .job-date {
+            color: #888;
+            font-size: 13px;
+            margin-bottom: 12px;
+        }
+
+        .job-status {
+            display: inline-block;
+            padding: 6px 11px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        .status-completed {
+            background: #dcfce7;
+            color: #15803d;
+        }
+
+        .status-running {
+            background: #fef3c7;
+            color: #a16207;
+        }
+
+        .status-failed {
+            background: #fee2e2;
+            color: #b91c1c;
+        }
+
+        .status-queued {
+            background: #e0f2fe;
+            color: #0369a1;
+        }
+        .results-btn {
+            background: #2563eb;
+            color: white;
+            padding: 11px 19px;
+            text-decoration: none;
+            border-radius: 7px;
+            font-size: 14px;
+            font-weight: 600;
+            white-space: nowrap;
+            transition: background 0.2s;
+        }
+
+        .results-btn:hover {
+            background: #1d4ed8;
+        }
+
+        .empty-state {
+            background: white;
+            padding: 55px 20px;
+            border-radius: 12px;
+            text-align: center;
+            color: #777;
+        }
+
+        .empty-state h2 {
+            color: #333;
+            font-size: 20px;
+        }
+
+        .new-search-btn {
+            background: #2563eb;
+            color: white;
+            text-decoration: none;
+            padding: 11px 17px;
+            border-radius: 7px;
+            font-size: 14px;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+
+        .refresh-note {
+            text-align: center;
+            font-size: 12px;
+            color: #999;
+            margin-top: 20px;
+        }
+
+        @media (max-width: 600px) {
+            body {
+                padding: 25px 14px;
+            }
+
+            .header {
+                align-items: flex-start;
+            }
+
+            .header h1 {
+                font-size: 23px;
+            }
+
+            .job-card {
+                align-items: flex-start;
+                flex-direction: column;
+                gap: 15px;
+            }
+
+            .results-btn {
+                width: 100%;
+                text-align: center;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <div class="header">
+        <div>
+            <h1>My Searches</h1>
+            <div class="subtitle">
+                View your previous and active flight searches.
+            </div>
+        </div>
+
+        <a href="/" class="new-search-btn">
+            + New Search
+        </a>
+    </div>
+
+    {% if jobs %}
+
+        {% for job in jobs %}
+
+            <div class="job-card">
+
+                <div class="job-info">
+
+                    <div class="job-title">
+                        {% set params = job.get('search_parameters') or {} %}
+
+                        {% if params.get('cities') %}
+                            {{ params.get('cities') | join(' → ') }}
+                        {% else %}
+                            Flight Search
+                        {% endif %}
+                    </div>
+
+                    <div class="job-date">
+                        Submitted:
+                        {% if job.get('created_at') %}
+                            {{ job.get('created_at') }}
+                        {% else %}
+                            Unknown
+                        {% endif %}
+                    </div>
+
+                    {% set status = job.get('status', '') | lower %}
+
+                    {% if status == 'completed' %}
+
+                        <span class="job-status status-completed">
+                            ✓ Job Complete
+                        </span>
+
+                    {% elif status =='running' %}
+
+                        <span class="job-status status-running">
+                            ⏳ Running Search
+                        </span>
+                    {% elif status =='queued' %}
+
+                        <span class="job-status status-queued">
+                            ⏰ Waiting in Line
+                        </span>
+                    {% elif status == 'failed' %}
+
+                        <span class="job-status status-failed">
+                            ✕ Job Failed
+                        </span>
+
+                    {% else %}
+
+                        <span class="job-status status-running">
+                            Processing
+                        </span>
+
+                    {% endif %}
+
+                </div>
+
+                {% if status == 'completed' %}
+
+                    <a
+                        href="{{ url_for('flights', trip_id=job.get('trip_id')) }}"
+                        class="results-btn"
+                    >
+                        Results →
+                    </a>
+
+                {% endif %}
+
+            </div>
+
+        {% endfor %}
+
+    {% else %}
+
+        <div class="empty-state">
+            <h2>No searches yet</h2>
+            <p>Your submitted flight searches will appear here.</p>
+
+            <a href="/" class="new-search-btn">
+                Start Searching
+            </a>
+        </div>
+
+    {% endif %}
+
+    <div class="refresh-note">
+        Search statuses automatically refresh every 5 seconds.
+    </div>
+
+</div>
+
+</body>
+</html>

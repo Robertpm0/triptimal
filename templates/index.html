@@ -9,36 +9,48 @@
 
 <body class="bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 text-white min-h-screen relative">
 
-<!-- AUTH BUTTON -->
-<div class="absolute top-6 right-6 z-40">
+<!-- TOP NAVIGATION -->
+<header class="sticky top-0 z-50 border-b border-slate-800/80 bg-slate-950/85 backdrop-blur-xl">
+    <nav class="max-w-7xl mx-auto px-5 sm:px-6 h-16 flex items-center justify-between">
+        <a href="/" class="flex items-center gap-2 text-lg font-bold tracking-tight text-white">
+            <span class="text-sky-400">✈</span>
+            <span>Triptimal</span>
+        </a>
 
-{% if user %}
+        <div class="flex items-center gap-3 sm:gap-6">
+            {% if user %}
+            <div class="flex items-center gap-2 sm:gap-5">
+                <a href="/jobs"
+                   class="text-sm font-medium text-slate-300 hover:text-sky-400 transition-colors">
+                    History
+                </a>
+                <a href="/open_saved_flights"
+                   class="text-sm font-medium text-slate-300 hover:text-sky-400 transition-colors">
+                    Saved Trips
+                </a>
+            </div>
 
-<button
-onclick="logout()"
-class="px-5 py-2.5 rounded-xl bg-slate-800 border border-slate-700
-hover:border-sky-500 hover:bg-slate-700
-transition duration-200 text-sm font-medium shadow-lg"
->
-    {{user}} | Logout
-</button>
+            <div class="h-5 w-px bg-slate-700 hidden sm:block"></div>
 
-{% else %}
-
-<button
-id="authBtn"
-class="px-5 py-2.5 rounded-xl
-bg-sky-500 hover:bg-sky-400
-text-black font-semibold
-transition duration-200
-shadow-lg hover:shadow-sky-500/30"
->
-    Login / Sign Up
-</button>
-
-{% endif %}
-
-</div>
+            <button
+                onclick="logout()"
+                class="px-3 sm:px-4 py-2 rounded-lg bg-slate-800/80 border border-slate-700
+                       hover:border-sky-500 hover:bg-slate-800 transition duration-200
+                       text-xs sm:text-sm font-medium text-slate-200">
+                {{ user }} <span class="text-slate-500 mx-1">|</span> Logout
+            </button>
+            {% else %}
+            <button
+                id="authBtn"
+                class="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400
+                       text-slate-950 text-sm font-semibold transition duration-200
+                       shadow-lg shadow-sky-500/10">
+                Login / Sign Up
+            </button>
+            {% endif %}
+        </div>
+    </nav>
+</header>
 
 <!-- AUTH MODAL -->
 <div
@@ -93,7 +105,7 @@ class="fixed inset-0 z-[100000] hidden flex ... -->
     </div>
 </div>
 
-<div class="max-w-5xl mx-auto px-6 py-16">
+<div class="max-w-5xl mx-auto px-6 py-12">
 
     <!-- HERO -->
     <div class="text-center mb-14">
@@ -460,41 +472,9 @@ class="fixed inset-0 z-[100000] hidden flex ... -->
         </form>
     </div>
 </div>
-<!-- LOADING OVERLAY -->
-<div id="loadingOverlay"
-class="hidden fixed inset-0 z-[99999] bg-slate-950/90 backdrop-blur-md flex items-center justify-center">
-    <div class="text-center">
-        <div class="w-16 h-16 border-4 border-sky-500 border-t-transparent rounded-full animate-spin mx-auto"></div>
-        <h2 class="mt-6 text-xl font-semibold text-sky-400">
-            Optimizing Your Trip...
-        </h2>
-        <p
-            id="loadingMessage"
-            class="mt-2 text-slate-400"
-        >
-            Searching flights and building itineraries.
-        </p>
-        <!-- EMAIL RESULTS BUTTON -->
-
-        <div class="mt-6 flex flex-col items-center gap-3">
-            <button
-                id="emailResultsBtn"
-                class="hidden px-5 py-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-black font-semibold transition shadow-lg"
-                type="button"
-            >
-                Send Results to Email 📧
-            </button>
-            <p
-                id="emailStatus"
-                class="text-sm text-slate-400 text-center"
-            ></p>
-        </div>
-    </div>
-</div>
 <script>
 
 const isLoggedIn = {{ user is not none | tojson }};
-let pendingEmailRequest = false;
 
 
 let cityIndex = 0;
@@ -751,6 +731,51 @@ addCity();
 
 }
 
+const tripForm = document.getElementById("tripForm");
+
+// Preserve all trip form values while the user signs in or signs up.
+const TRIP_FORM_DRAFT_KEY = "triptimal_trip_form_draft";
+
+function saveTripFormDraft() {
+    if (!tripForm) return;
+
+    const draft = Array.from(tripForm.elements).map((element) => ({
+        value: element.value,
+        checked: element.checked
+    }));
+
+    sessionStorage.setItem(TRIP_FORM_DRAFT_KEY, JSON.stringify(draft));
+}
+
+function restoreTripFormDraft() {
+    if (!tripForm) return;
+
+    const savedDraft = sessionStorage.getItem(TRIP_FORM_DRAFT_KEY);
+    if (!savedDraft) return;
+
+    try {
+        const draft = JSON.parse(savedDraft);
+
+        Array.from(tripForm.elements).forEach((element, index) => {
+            const saved = draft[index];
+            if (!saved) return;
+
+            if (element.type === "checkbox" || element.type === "radio") {
+                element.checked = saved.checked;
+            } else if (element.type !== "submit" && element.type !== "button") {
+                element.value = saved.value;
+            }
+        });
+    } catch (error) {
+        console.error("Could not restore the saved trip form.", error);
+    }
+
+    sessionStorage.removeItem(TRIP_FORM_DRAFT_KEY);
+}
+
+// The destination city fields are created above, so restore after they exist.
+restoreTripFormDraft();
+
 
 /* Modal */
 
@@ -808,17 +833,6 @@ data.message || "Logged in";
 
 if (data.success) {
 
-    if (pendingEmailRequest) {
-
-        pendingEmailRequest = false;
-
-        modal.classList.add("hidden");
-
-        await sendResultsEmail();
-
-        return;
-    }
-
     location.reload();
 }
 
@@ -851,6 +865,10 @@ const data = await response.json();
 document.getElementById("message").innerText =
 data.message;
 
+if (data.success) {
+    location.reload();
+}
+
 }
 
 
@@ -861,130 +879,31 @@ await fetch("/logout");
 location.reload();
 
 }
-const emailBtn = document.getElementById("emailResultsBtn");
-const emailStatus = document.getElementById("emailStatus");
-
-emailBtn?.addEventListener("click", async () => {
-
-    // Not logged in → show login modal
-    if (!isLoggedIn) {
-
-        pendingEmailRequest = true;
-
-        document.getElementById("message").innerText =
-            "Please log in to email your results.";
-
-        modal.classList.remove("hidden");
-
-        return;
-    }
-
-    sendResultsEmail();
-});
-
-
-async function sendResultsEmail() {
-
-    const emailBtn = document.getElementById("emailResultsBtn");
-    const emailStatus = document.getElementById("emailStatus");
-    console.log("entered sendResultsEmail");
-
-    emailBtn.disabled = true;
-    emailStatus.textContent = "Sending email...";
-
-    try {
-
-        const response = await fetch("/send-results-email", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            }
-        });
-
-        const data = await response.json();
-
-        if (data.success) {
-
-            emailStatus.textContent =
-                "✅ Results emailed successfully.";
-
-        } else {
-
-            emailStatus.textContent =
-                data.message || "Failed to send email.";
-
-        }
-
-    } catch (err) {
-
-        console.error(err);
-
-        emailStatus.textContent =
-            "Error sending email.";
-
-    }
-
-    emailBtn.disabled = false;
-}
-
-emailBtn?.addEventListener("click", async () => {
-
-    console.log("clicked");
-
-    if (!isLoggedIn) {
-        console.log("not logged in");
-        return;
-    }
-
-    console.log("calling sendResultsEmail");
-
-    sendResultsEmail();
-});
-/* Loading Screen */
-
-const tripForm = document.getElementById("tripForm");
+/* Form submission */
 
 const minNightsInput = document.getElementById("minNights");
 const maxNightsInput = document.getElementById("maxNights");
-emailBtn.addEventListener("click", () => {
-    console.log("EMAIL CLICKED");
-});
+
 if (tripForm) {
 
-const loadingMessages = [
-    "Searching flights...",
-    "Checking hotel combinations...",
-    "Optimizing route order...",
-    "Comparing prices...",
-    "Building your itinerary..."
-];
-let messageIndex = 0;
-let loadingInterval;
-tripForm?.addEventListener("submit", (e) => {
+tripForm.addEventListener("submit", (e) => {
 
-    // const start = startDateInput.value;
-    // const end = endDateInput.value;
-
-    // // ---------------------------
-    // // DATE VALIDATION (NO CLEARING INPUT)
-    // // ---------------------------
-    // if (start && end && end < start) {
-    //     endDateInput.setCustomValidity("End date must be on or after the start date.");
-    //     endDateInput.reportValidity();
-    //     e.preventDefault();
-    //     return;
-    // }
+    // Require login before allowing the trip search form to submit.
+    if (!isLoggedIn) {
+        e.preventDefault();
+        saveTripFormDraft();
+        modal.classList.remove("hidden");
+        return;
+    }
 
     const start = startDateInput.value;
     const end = endDateInput.value;
-
 
     if (!validateDates()) {
         endDateInput.reportValidity();
         e.preventDefault();
         return;
     }
-    // endDateInput.setCustomValidity("");
 
     // ---------------------------
     // ORIGIN VALIDATION
@@ -1025,65 +944,33 @@ tripForm?.addEventListener("submit", (e) => {
             return;
         }
     }
-// REQUIRE AT LEAST ONE DESTINATION
-let hasDestination = false;
 
-for (let i = 0; i < cityIds.length; i++) {
-    if (cityIds[i].value.trim()) {
-        hasDestination = true;
-        break;
-    }
-}
+    // REQUIRE AT LEAST ONE DESTINATION
+    let hasDestination = false;
 
-if (!hasDestination) {
-    cityInputs[0].setCustomValidity(
-        "Please select at least one destination city."
-    );
-    cityInputs[0].reportValidity();
-    e.preventDefault();
-    return;
-}
-
-cityInputs.forEach(input => input.setCustomValidity(""));
-    // ---------------------------
-    // SHOW LOADING OVERLAY
-    // ---------------------------
-    const overlay = document.getElementById("loadingOverlay");
-    overlay.classList.remove("hidden");
-
-    const emailBtn = document.getElementById("emailResultsBtn");
-
-    if (emailBtn) {
-    emailBtn.classList.remove("hidden");
+    for (let i = 0; i < cityIds.length; i++) {
+        if (cityIds[i].value.trim()) {
+            hasDestination = true;
+            break;
+        }
     }
 
-
-    const submitBtn = tripForm.querySelector('button[type="submit"]');
-
-    if (submitBtn) {
-        submitBtn.disabled = true;
-        submitBtn.innerHTML = `
-            <span class="flex items-center justify-center gap-2">
-                <span class="w-4 h-4 border-2 border-black border-t-transparent rounded-full animate-spin"></span>
-                Processing...
-            </span>
-        `;
+    if (!hasDestination) {
+        cityInputs[0].setCustomValidity(
+            "Please select at least one destination city."
+        );
+        cityInputs[0].reportValidity();
+        e.preventDefault();
+        return;
     }
 
-    // ---------------------------
-    // LOADING MESSAGES
-    // ---------------------------
-    const status =document.getElementById("loadingMessage");
-    clearInterval(loadingInterval);
-    messageIndex = 0;
+    cityInputs.forEach(input => input.setCustomValidity(""));
 
-    loadingInterval = setInterval(() => {
-        messageIndex = (messageIndex + 1) % loadingMessages.length;
-        if (status) status.textContent = loadingMessages[messageIndex];
-    }, 2500);
-
+    // Allow the form's normal POST to /submit.
+    // The Flask submit route should enqueue the job and redirect to /jobs.
 });
 }
+
 // start advanced toggle
 
 const advancedToggle =
@@ -1107,27 +994,7 @@ advancedToggle?.addEventListener("click", () => {
 
 });
 
-window.addEventListener("pageshow", () => {
 
-    // Hide loading overlay when returning via browser Back button
-    const overlay = document.getElementById("loadingOverlay");
-
-    if (overlay) {
-        overlay.classList.add("hidden");
-    }
-
-    // Re-enable submit button
-    const submitBtn =
-        document.querySelector('#tripForm button[type="submit"]');
-
-    if (submitBtn) {
-
-        submitBtn.disabled = false;
-
-        submitBtn.innerHTML = "Optimize My Trip";
-    }
-
-});
 
 const startDateInput =
     document.querySelector('input[name="start_date"]');

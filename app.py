@@ -11,6 +11,7 @@ from shapely.geometry import Point
 import random
 from flask import Flask, render_template, request, jsonify, session
 from supabase import create_client
+from q_config import search_queue
 # from amadeus import Client, ResponseError
 from selenium.webdriver.chrome.service import Service
 from selenium import webdriver
@@ -19,7 +20,7 @@ from selenium.webdriver.common.by import By
 # from selenium.webdriver.support import expected_conditions as EC
 import time
 from datetime import date as dt_date
-from datetime import datetime,timedelta
+from datetime import datetime,timedelta,timezone
 import datetime as dt
 from urllib.parse import quote
 import folium
@@ -33,7 +34,9 @@ from flask_mail import Mail, Message
 import json
 import zstandard as zstd
 import base64
+from dotenv import load_dotenv
 
+load_dotenv()
 compressor = zstd.ZstdCompressor(level=10)
 
 def compress_trip(results):
@@ -651,7 +654,7 @@ def get_flight_price(route,date,end_date,psgr,travel_class):
 
 
 from datetime import date as dt_date
-
+import traceback
 from fli.search import SearchDates
 from fli.models import (
     Airport,
@@ -672,7 +675,7 @@ def get_flight_price(route, date, end_date, psgr, travel_class):
     # print(leaving_from)
 
 # Pause for a random duration between 5 and 15 seconds
-    time.sleep(random.uniform(5.0, 15.0))
+    time.sleep(random.uniform(15.0, 20.0))
     # print(going_to)
     # print(date)
     # print(end_date)
@@ -695,6 +698,12 @@ def get_flight_price(route, date, end_date, psgr, travel_class):
         "first_class": SeatType.FIRST,
     }
 
+    # print(leaving_from)
+    # print(going_to)
+    # print(adults)
+    # print(travel_class)
+    # print(date)
+    # print(end_date)
     try:
 
         filters = DateSearchFilters(
@@ -724,6 +733,7 @@ def get_flight_price(route, date, end_date, psgr, travel_class):
         # print("searching")
         # print("here1")
         results = search.search(filters)
+        # print("LEN RESULTS: ",len(results))
         # print("done search")
         # results are DatePrice objects
         # print("here")
@@ -760,8 +770,13 @@ def get_flight_price(route, date, end_date, psgr, travel_class):
 
         return all_routes
 
-    except Exception as e:
-        print(e)
+    # except Exception as e:
+    except Exception:
+        print("ERROR WITH FLIGHT")
+
+        traceback.print_exc()
+
+        # print(e)
         return all_routes
 
 def cheapest_each_date_parallel(routes, dates,psgr,travel_class, max_workers=4):
@@ -1749,13 +1764,13 @@ def delete_last_trip() -> bool:
 
 
 
-def save_last_trip(trips):
+def save_last_trip(trips,trip_id):
     # print(trips)
     # trips=trips[:4]
 
     # print(len(trips))
     # print("__________________")
-    trip_id=session.get("trip_id")
+    # trip_id=session.get("trip_id")
     print("TRIP_ID",trip_id)
     # print(trip_id)
     compressed = compress_trip(trips)
@@ -1810,12 +1825,469 @@ def save_last_trip(trips):
 #     )
 
 #     return response.data[0]
+
+
+
+def run_optimal_trips(params,coords_map,city_coords,trip_id,access_token):
+    (
+        cities,
+        city_ids,
+        start_date,
+        end_date,
+        min_nights,
+        max_nights,
+        origin_city_id,
+        passengers,
+        trav_class,
+        optional,
+        optional_iata,
+        departure_radius,
+        destination_radius,
+        nearby_cities
+    ) = params
+
+    try:
+        supabase=get_supabase()
+    except:
+
+        supabase = create_client(
+        os.getenv("SUPABASE_URL"),
+        os.getenv("SUPABASE_KEY")
+    )  
+        
+    user=supabase.postgrest.auth(access_token)
+    # insert queeued status into table
+    started_at = datetime.now(timezone.utc).isoformat()
+    print("RUNNING RUNNNING UPDATE")
+    result = (
+        supabase
+        .table("search_jobs")
+        .update({
+            "status": "running",
+            "started_at": started_at
+            # "trip_id": trip_id
+        })
+        .eq("trip_id", trip_id)
+        .execute()
+    )
+    print(result)
+    print(trip_id)
+    check = (
+        supabase
+        .table("search_jobs")
+        .select('*')
+        .eq("trip_id", trip_id)
+        .execute()
+    )
+
+    print("MATCHING ROWS:", check.data)
+    print("RUNNING OPTIMAL FIND TRIPS")
+    user = supabase.auth.get_user(access_token)
+
+    print("AUTHENTICATED USER:", user.user.id)
+    print("trip_id:", repr(trip_id), type(trip_id))
+    optimal_trips = optimal_find_trips(
+        cities,
+        city_ids,
+        start_date,
+        end_date,
+        [int(min_nights), int(max_nights)],
+        origin_city_id,
+        passengers,
+        trav_class,
+        optional,
+        optional_iata,
+        max_dist_orig=departure_radius,
+        max_dist=destination_radius,
+        n_cities=nearby_cities,
+        max_workers=SEARCH_WORKERS
+    )
+
+    airports_df=pd.read_csv("airports.csv")
+    grouped_routes = {}
+    curr_id=0
+    # print("LOOPING")
+    for trip in optimal_trips:
+        # print("IN LOPP")
+        # print("loop")
+
+        key = (trip.screen1, trip.screen2)
+
+        if key not in grouped_routes:
+            grouped_routes[key] = {
+                "departing_from": trip.screen2,
+                "landing_in": trip.screen1,
+                "options": [],
+                "seen_options": set()  # used for deduping
+            }
+
+        # print("optimal")
+
+        optimised_n_trips = trip.get_n_best(3)
+
+        # print("LEN: ", len(optimised_n_trips))
+
+        maps = []
+
+        for n_trip in optimised_n_trips:
+            outbound_origin = str(
+                n_trip.route_1.route.going_from_iata
+            )
+
+            outbound_destination = str(
+                n_trip.route_1.route.going_to_iata
+            )
+
+            outbound_date = str(
+                n_trip.route_1.date
+            )
+
+            # ==========================================
+            # RETURN FLIGHT
+            # ==========================================
+
+            return_origin = str(
+                n_trip.route_2.route.going_from_iata
+            )
+
+            return_destination = str(
+                n_trip.route_2.route.going_to_iata
+            )
+
+            return_date = str(
+                n_trip.route_2.date
+            )
+
+            leaving_from = str(n_trip.route_1.route.going_to_iata)
+            going_to = str(n_trip.route_2.route.going_from_iata)
+
+            date_out = str(n_trip.route_1.date)
+            date_return = str(n_trip.route_2.date)
+            outbound_aviasales_link = (
+                generate_one_way_aviasales_link(
+                    origin=outbound_origin,
+                    destination=outbound_destination,
+                    depart_date=outbound_date,
+                    marker=AVIASALES_MARKER,
+                    adults=int(passengers[0]),
+                    children=int(passengers[1]),
+                    infants=int(passengers[2]),
+                    travel_class=trav_class
+                )
+            )
+
+            return_aviasales_link = (
+                generate_one_way_aviasales_link(
+                    origin=return_origin,
+                    destination=return_destination,
+                    depart_date=return_date,
+                    marker=AVIASALES_MARKER,
+                    adults=int(passengers[0]),
+                    children=int(passengers[1]),
+                    infants=int(passengers[2]),
+                    travel_class=trav_class
+                )
+            )
+            # Outbound link
+            query_out = (
+                f"Flights from "
+                f"{n_trip.route_1.route.going_from_iata} "
+                f"to {leaving_from} on {date_out} one way"
+            )
+
+            link_out = (
+                "https://www.google.com/travel/flights?q="
+                + quote(query_out)
+            )
+
+            # Return link
+            query_return = (
+                f"Flights from {going_to} "
+                f"to {n_trip.route_2.route.going_to_iata} "
+                f"on {date_return} one way"
+            )
+
+            link_return = (
+                "https://www.google.com/travel/flights?q="
+                + quote(query_return)
+            )
+
+            start_loc = n_trip.route_name_actual_1
+
+            start_data = (
+                airports_df[
+                    airports_df["iata_code"] == start_loc
+                ].latitude_deg.values[0],
+
+                airports_df[
+                    airports_df["iata_code"] == start_loc
+                ].longitude_deg.values[0]
+            )
+
+            end_loc = n_trip.route_name_actual_2
+
+            end_data = (
+                airports_df[
+                    airports_df["iata_code"] == end_loc
+                ].latitude_deg.values[0],
+
+                airports_df[
+                    airports_df["iata_code"] == end_loc
+                ].longitude_deg.values[0]
+            )
+
+            coords_map[start_data] = (
+                airports_df[
+                    airports_df["iata_code"] == start_loc
+                ].name.values[0]
+            )
+
+            coords_map[end_data] = (
+                airports_df[
+                    airports_df["iata_code"] == end_loc
+                ].name.values[0]
+            )
+
+            locations = city_coords.copy()
+            # locations.append(start_data)
+            # locations.append(end_data)
+            # print(locations)
+            # print(len(locations))
+            route, distance = shortest_route(
+                [start_data]+locations+[end_data],
+                start_data,
+                end_data
+            )
+
+            # print("OPTIMISED ROUTE FOR TRIP")
+
+            route_data = []
+
+            # for r in route:
+            #     # print(coords_map[r])
+
+            for r in range(len(route) - 1):
+
+                r1 = route[r]
+                r2 = route[r + 1]
+
+                travel_type = ""
+
+                if distance[r] > 900:
+                    travel_type = "plane"
+                elif distance[r] > 60:
+                    travel_type = "train"
+                else:
+                    travel_type = "taxi/car"
+
+                route_data.append({
+                    "from": (
+                        coords_map[r1],
+                        r1[0],
+                        r1[1]
+                    ),
+                    "to": (
+                        coords_map[r2],
+                        r2[0],
+                        r2[1]
+                    ),
+                    "type": travel_type
+                })
+
+            curr_map = build_map(route_data)
+            # curr_map=[]
+
+            # print("____________________________________________________")
+            # print(".........")
+
+            option_data = {
+                "route_map": curr_map,
+
+                "route_name_actual_1":
+                    str(n_trip.route_name_actual_1),
+
+                "route_name_actual_2":
+                    str(n_trip.route_name_actual_2),
+
+                "best_price":
+                    float(n_trip.best_price),
+
+                "route_1_date":
+                    date_out,
+
+                "route_2_date":
+                    date_return,
+
+                "route_1_going_from_iata":
+                    leaving_from,
+
+                "route_2_going_to_iata":
+                    going_to,
+
+                "route_1_distance_km":
+                    int(float(n_trip.route_1.route.distance_km)/1000) if float(n_trip.route_1.route.distance_km)/1000 >20 else 0,# str(n_trip.route_name_actual_2).lower()!=going_to.lower() else 0,
+
+                "route_2_distance_km":
+                    # float(n_trip.route_2.route.distance_km)/1000,
+                    int(float(n_trip.route_2.route.distance_km)/1000)if float(n_trip.route_2.route.distance_km)/1000 >20 else 0,# if str(n_trip.route_name_actual_1).lower()!=leaving_from.lower() else 0,
+
+                "link_outbound":
+                    #link_out,
+                    outbound_aviasales_link,
+
+                "total_dist":int(sum(distance)),
+
+                "link_return":
+                   # link_return
+                   return_aviasales_link,
+                   "trip_local_id":curr_id
+                   
+            }
+            curr_id+=1
+
+            # =========================
+            # DEDUPE LOGIC
+            # =========================
+
+            option_key = (
+                option_data["route_name_actual_1"],
+                option_data["route_name_actual_2"],
+                option_data["route_1_date"],
+                option_data["route_2_date"],
+                option_data["route_1_going_from_iata"],
+                option_data["route_2_going_to_iata"],
+                option_data["best_price"]
+        
+            )
+
+            if option_key not in grouped_routes[key]["seen_options"]:
+                grouped_routes[key]["seen_options"].add(option_key)
+                grouped_routes[key]["options"].append(option_data)
+
+    # =========================
+    # CLEANUP
+    # =========================
+
+    for route in grouped_routes.values():
+        route.pop("seen_options", None)
+
+    # Convert to list
+    # print("LISTING")
+
+    results = list(grouped_routes.values())
+
+    # Sort options inside each route
+    # print("FIXING!")
+
+    for trip in results:
+        trip["options"].sort(
+
+            key=lambda x: x["best_price"]
+        )
+
+    # Remove empty routes
+    # print("DONE FIX")
+
+    results = [
+        trip for trip in results
+        if trip["options"]
+    ]
+
+    # print("START SORT")
+
+    # Sort routes by cheapest option
+    results.sort(
+        key=lambda x: x["options"][0]["best_price"]
+    )
+
+    # print("RENDER")
+
+    # for trip in results:
+    #     print("__________________________________________________")
+    #     print(trip["options"][0])
+    # session["trip_results"]=results
+    # global trips_data
+    # if "trip_id" not in session:
+
+
+    # trips_cache[trip_id] = results
+    # trips_data=results
+    # delete last trip this session saved if regenerating results
+    # to try and optimise table size
+    # if session.get("trip_id") is not None:
+    #     delete_last_trip()
+    # print(len(results))
+    # try:
+    save_last_trip(results,trip_id)
+    try:
+        supabase=get_supabase()
+    except:
+
+        supabase = create_client(
+        os.getenv("SUPABASE_URL"),
+        os.getenv("SUPABASE_KEY")
+    )  
+        
+    supabase.postgrest.auth(access_token)
+    # insert queeued status into table
+    completed_at = datetime.now(timezone.utc).isoformat()
+    print("JOB COMPLETE")
+    result = (
+        supabase
+        .table("search_jobs")
+        .update({
+            "status": "completed",
+            "completed_at":completed_at
+            # "trip_id": trip_id
+        })
+        .eq("trip_id", trip_id)
+        .execute()
+    )
+    # return optimal_trips
+
+def q_job(params,coords_map,city_coords,trip_id):
+    a_t=session.get("access_token")
+    # run_optimal_trips(params,coords_map,city_coords,trip_id,a_t)
+    search_queue.enqueue(run_optimal_trips,params,coords_map,city_coords,trip_id,a_t)
+
+@app.route("/jobs")
+def jobs():
+    
+    user_id = session["user"]
+    try:
+        supabase=get_supabase()
+    except:
+
+        supabase = create_client(
+        os.getenv("SUPABASE_URL"),
+        os.getenv("SUPABASE_KEY")
+    )  
+        
+    supabase.postgrest.auth(session["access_token"])
+    user_id = supabase.auth.get_user().user.id
+
+    response = (
+        supabase.table("search_jobs")
+        .select("*")
+        .eq("user_id", user_id)
+        .order("created_at", desc=True)
+        .execute()
+    )
+    print(response.data)
+
+    return render_template(
+        "jobs.html",
+        jobs=response.data
+    )
+
 @app.route("/submit", methods=["POST"])
 def submit():
     print("START",dt.datetime.now())
     print("TOK",session.get("access_token"))
     trip_id = str(uuid.uuid4())
     session["trip_id"]=trip_id
+    user_id = session["user"]
+
     print(trip_id)
     start_date = request.form.get("start_date")
     end_date = request.form.get("end_date")
@@ -1912,36 +2384,80 @@ def submit():
 
 
     # search_token = acquire_search_slot()
-    search_token=acquire_search_slot()
+    # search_token=acquire_search_slot()
 
-
+    params = [
+        cities,
+        city_ids,
+        start_date,
+        end_date,
+        min_nights,
+        max_nights,
+        origin_city_id,
+        passengers,
+        trav_class,
+        optional,
+        optional_iata,
+        departure_radius,
+        destination_radius,
+        nearby_cities
+    ]
+    params_short={"cities":cities}
     try:
+        supabase=get_supabase()
+    except:
 
-        optimal_trips = optimal_find_trips(
-            cities,
-            city_ids,
-            start_date,
-            end_date,
-            [int(min_nights), int(max_nights)],
-            origin_city_id,
-            passengers,
-            trav_class,
-            optional,
-            optional_iata,
+        supabase = create_client(
+        os.getenv("SUPABASE_URL"),
+        os.getenv("SUPABASE_KEY")
+    )  
+        
+    supabase.postgrest.auth(session["access_token"])
+    # insert queeued status into table
+    user_id = supabase.auth.get_user().user.id
+    result = (
+        supabase
+        .table("search_jobs")
+        .insert({
+            "user_id": user_id,
+            "status": "queued",
+            "search_parameters": params_short,
+            "trip_id": trip_id
+        }).execute()
+    )
+    # queue the job
+    print("Qing JOB!!!")
+    q_job(params,coords_map,city_coords,trip_id)
 
-            max_dist_orig=departure_radius,
-            max_dist=destination_radius,
-            n_cities=nearby_cities,
+    return redirect(url_for("jobs"))
+'''
+    # try:
 
-            max_workers=SEARCH_WORKERS
-        )
+    #     optimal_trips = optimal_find_trips(
+    #         cities,
+    #         city_ids,
+    #         start_date,
+    #         end_date,
+    #         [int(min_nights), int(max_nights)],
+    #         origin_city_id,
+    #         passengers,
+    #         trav_class,
+    #         optional,
+    #         optional_iata,
+
+    #         max_dist_orig=departure_radius,
+    #         max_dist=destination_radius,
+    #         n_cities=nearby_cities,
+
+    #         max_workers=SEARCH_WORKERS
+    #     )
 
 
-    finally:
+    # finally:
 
-        release_search_slot(
-            search_token
-        )
+    #     release_search_slot(
+    #         search_token
+    #     )
         # release_search_slot()
 
     # function which calls multirpocessing 
@@ -2275,6 +2791,37 @@ def submit():
     # user=session.get("user")
     print("END",dt.datetime.now())
     return redirect(url_for("flights"))
+'''
+
+
+def get_trip(trip_id):
+
+
+    try:
+        supabase=get_supabase()
+    except:
+
+        supabase = create_client(
+        os.getenv("SUPABASE_URL"),
+        os.getenv("SUPABASE_KEY")
+    )  
+    supabase.postgrest.auth(session["access_token"])
+
+    response = (
+    supabase.table("last_trips")
+    .select("trip_data_compressed")
+    .eq("trip_id", trip_id)
+    .execute()
+)
+    if not response.data:
+        return None
+    results = decompress_trip(
+    response.data[0]["trip_data_compressed"]
+    )
+    # print("good")
+    # return (response.data[0]["trip_data"])
+    return results
+
 
 def get_last_trip() -> list | None:
     """
@@ -2321,18 +2868,29 @@ def get_last_trip() -> list | None:
     return results
 
 
-@app.route("/flights")
-def flights():
+# @app.route("/flights")
+@app.route("/flights/<trip_id>")
+def flights(trip_id):
     # global trips_data
     # try:
-
+    user=session.get("user")
         # td=trips_cache[session.get("trip_id")]
-    td=get_last_trip()
+    # td=get_last_trip()
+    # except:
+        # td=[]
+        # td=trips_cache[session.get("trip_id")]
+    # td=get_last_trip_email(trip_id)
+    td=get_trip(trip_id)
+    if td is None:
+        return render_template("flights_no_data.html",user=user)
     # except:
         # td=[]
 # print(len(results))
-    user=session.get("user")
+    # user=ses5sion.get("user")
     return render_template("flights.html", trips=td,user=user)
+# print(len(results))
+    user=session.get("user")
+    # return render_template("flights.html", trips=td,user=user)
 
 @app.route("/flights_backup")
 def flights_backup(td):
