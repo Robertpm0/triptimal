@@ -1,3 +1,4 @@
+
 version: "3.9"
 
 services:
@@ -20,6 +21,24 @@ services:
     environment:
       REDIS_HOST: redis
       REDIS_PORT: 6379
+
+  worker:
+    build: .
+    container_name: triptimal-worker
+
+    restart: unless-stopped
+
+    command: rq worker search --url redis://redis:6379/0
+
+    env_file:
+      - .env
+
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+
+    depends_on:
+      - redis
 
   redis:
     image: redis:7-alpine
