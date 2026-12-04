@@ -2252,8 +2252,13 @@ def q_job(params,coords_map,city_coords,trip_id):
 
 @app.route("/jobs")
 def jobs():
-    
-    user_id = session["user"]
+    try:
+        user_id = session["user"]
+    except:
+        return render_template(
+        "jobs.html",
+        job=None
+    ) 
     try:
         supabase=get_supabase()
     except:
@@ -2262,10 +2267,14 @@ def jobs():
         os.getenv("SUPABASE_URL"),
         os.getenv("SUPABASE_KEY")
     )  
-        
-    supabase.postgrest.auth(session["access_token"])
-    user_id = supabase.auth.get_user().user.id
-
+    try:
+        supabase.postgrest.auth(session["access_token"])
+        user_id = supabase.auth.get_user().user.id
+    except:
+        return render_template(
+        "jobs.html",
+        job=None
+    ) 
     response = (
         supabase.table("search_jobs")
         .select("*")
